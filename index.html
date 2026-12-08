@@ -2705,6 +2705,7 @@ function prRefreshStatus() {       // after a limit changes: refresh the numbers
 function renderPractice() {
   const root = $('#practiceRoot');
   if (ls.active) return lsScreen(root);
+  if (br.active) return brScreen(root);
   if (pr.done) {
     const t = pr.tally, n = t.again + t.hard + t.good + t.easy, ok = t.good + t.easy;
     root.innerHTML = `<div class="pr-card"><div style="font-size:2.6rem">🎉</div><h2 style="margin:0">Session complete</h2><p class="muted" style="margin:0">${n} review${n === 1 ? '' : 's'} · ${n ? Math.round(ok / n * 100) : 0}% recalled</p>
@@ -2733,7 +2734,7 @@ function renderPractice() {
     ['prMode', 'prScope', 'prCount', 'prAudioOnly', 'prCat', 'prTag'].forEach(id => $('#' + id) && ($('#' + id).onchange = sync)); $('#prStart').onclick = startSession;
     const lm = (id, key, max) => { $('#' + id).onchange = ev => { const v = Math.max(0, Math.min(max, Math.floor(+ev.target.value) || 0)); ev.target.value = v; state.settings[key] = v; state.settings._limitsOpen = true; save(); prRefreshStatus(); renderStats(); }; };
     const dl = $('.pr-limits'); if (dl) dl.addEventListener('toggle', () => { state.settings._limitsOpen = dl.open; });   // stays open when you change another option
-    $('#stLearn').onchange = ev => { state.settings.learnSteps = ev.target.value; state.settings._limitsOpen = true; applyLearn(); save(); prRefreshStatus(); }; lm('stNew', 'newPerDay', 500); lm('stRev', 'maxReviews', 2000); lm('stGoal', 'dailyGoal', 2000); weakMount(root); root.insertAdjacentHTML('afterbegin', '<div style="display:flex;justify-content:flex-end;margin-bottom:8px"><button class="btn sm" data-go="progress">📈 Your progress</button></div>'); focusMount(root); lsMount(root); aiMount(root); return;
+    $('#stLearn').onchange = ev => { state.settings.learnSteps = ev.target.value; state.settings._limitsOpen = true; applyLearn(); save(); prRefreshStatus(); }; lm('stNew', 'newPerDay', 500); lm('stRev', 'maxReviews', 2000); lm('stGoal', 'dailyGoal', 2000); weakMount(root); root.insertAdjacentHTML('afterbegin', '<div style="display:flex;justify-content:flex-end;margin-bottom:8px"><button class="btn sm" data-go="progress">📈 Your progress</button></div>'); focusMount(root); brMount(root); lsMount(root); aiMount(root); return;
   }
   const e = byId(pr.queue[pr.i]); if (!e) { endSession(); return; }
   const total = pr.queue.length, m = pr.mode, typed = isTyped(m), res = pr.result;
@@ -2996,7 +2997,7 @@ function focusMount(root) {
 }
 function lsStart() {
   const ids = lsIds(); if (!ids.length) { toast('Nothing to play with those settings.', 'warn'); return; }
-  stopAudio(); pr.active = false; Object.assign(ls, { active: true, queue: ids, i: 0, paused: false, step: '', resolve: null }); ls.token++;
+  stopAudio(); pr.active = false; br.active = false; Object.assign(ls, { active: true, queue: ids, i: 0, paused: false, step: '', resolve: null }); ls.token++;
   lsRun(ls.token); renderPractice();
 }
 function lsEnd(silent, finished) {
@@ -3063,6 +3064,48 @@ function lsScreen(root) {
 $('#practiceRoot').addEventListener('click', ev => { const b = ev.target.closest('[data-ls]'); if (!b) return; const a = b.dataset.ls; if (a === 'stop') lsEnd(false); else if (a === 'pp') lsPause(); else if (a === 'next') lsGo(ls.i + 1); else if (a === 'prev') lsGo(ls.i - 1); });
 
 /* ===================================================================
+   Browse all phrases: go through the whole library one by one — no ratings, no scheduling — and remember where you stopped
+=================================================================== */
+const br = { active: false, queue: [], i: 0, shown: false };
+const BR_DEF = { cat: 'all', pos: null, auto: true, hide: false };
+const brCfg = () => (state.settings.browse = Object.assign({}, BR_DEF, state.settings.browse || {}));
+const brList = () => { const c = brCfg(); return state.entries.filter(e => (e.lt || e.stress) && (c.cat === 'all' || e.cat === c.cat)).sort(cmpCourse); };
+function brMount(root) {
+  const c = brCfg(), cs = cats(), l = brList(), at = c.pos ? l.findIndex(e => e.id === c.pos) : -1;
+  root.insertAdjacentHTML('beforeend', `<div class="panel" id="brPanel" style="margin-top:14px"><h2 class="sec">📖 Browse all phrases</h2>
+    <p class="muted" style="margin-top:0">Go through your phrases one by one in course order, as slowly as you like. It does <b>not</b> rate anything or change your review schedule, and it remembers where you stopped.</p>
+    <div class="pr-form"><div><label class="lbl" for="brCat">Lesson</label><select id="brCat"><option value="all">All lessons</option>${cs.map(x => `<option value="${esc(x)}" ${x === c.cat ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>
+      <div class="full"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="brAuto" ${c.auto ? 'checked' : ''}> Play the audio automatically for each phrase</label>
+        <label style="display:flex;gap:8px;align-items:center;margin-top:6px"><input type="checkbox" id="brHide" ${c.hide ? 'checked' : ''}> Hide the Lithuanian until I tap (test yourself from the English)</label></div>
+      <div class="full" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="btn primary" id="brStart" ${l.length ? '' : 'disabled'}>${at > 0 ? '▶ Continue at phrase ' + (at + 1) + ' of ' + l.length : '▶ Start from the beginning'}</button>${at > 0 ? '<button class="btn" id="brFirst">Start over</button>' : ''}<span class="muted">${l.length} phrase${l.length === 1 ? '' : 's'}</span></div></div></div>`);
+  const rd = () => { Object.assign(brCfg(), { cat: $('#brCat').value, auto: $('#brAuto').checked, hide: $('#brHide').checked }); save(); };
+  $('#brCat').onchange = () => { rd(); brCfg().pos = null; save(); renderPractice(); }; $('#brAuto').onchange = rd; $('#brHide').onchange = rd;
+  $('#brStart').onclick = () => brStart(at > 0 ? at : 0); const f = $('#brFirst'); if (f) f.onclick = () => brStart(0);
+}
+function brStart(i) {
+  const l = brList(); if (!l.length) return; stopAudio(); pr.active = false;
+  Object.assign(br, { active: true, queue: l.map(e => e.id), i: Math.min(Math.max(0, i), l.length - 1), shown: false }); brGo(br.i, true);
+}
+function brEnd() { if (!br.active) return; br.active = false; stopAudio(); renderPractice(); }
+function brGo(i, first) {
+  if (!br.active) return; if (i >= br.queue.length) { toast('That was the last phrase. 🎉'); br.i = br.queue.length - 1; brCfg().pos = null; save(); brEnd(); return; }
+  br.i = Math.max(0, i); br.shown = !brCfg().hide; brCfg().pos = br.queue[br.i]; save(); renderPractice(); if (brCfg().auto) brPlay();
+}
+function brPlay() { const id = br.queue[br.i]; if (id) playEntry(id, { restart: true }); }
+function brScreen(root) {
+  const e = byId(br.queue[br.i]); if (!e) { brEnd(); return; } const n = br.queue.length, c = brCfg();
+  root.innerHTML = `<div class="pr-prog" role="progressbar" aria-valuemin="0" aria-valuemax="${n}" aria-valuenow="${br.i + 1}"><i style="width:${(br.i + 1) / n * 100}%"></i></div>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px" class="muted"><span>Phrase <input type="number" id="brJump" min="1" max="${n}" value="${br.i + 1}" inputmode="numeric" aria-label="Jump to phrase number" style="width:4.5em;padding:2px 6px"> / ${n} · no reviews</span><button class="btn sm ghost" data-br="stop">Stop</button></div>
+    <div class="pr-card">${e.cat ? `<div class="muted" style="font-size:.84rem">${esc(e.cat)}</div>` : ''}
+      ${e.en ? `<div class="pr-en">${esc(e.en)}</div>` : ''}
+      ${br.shown ? `<div class="pr-lt" lang="lt">${esc(e.stress || e.lt)}</div>${e.note ? `<p class="muted" style="margin:0">${esc(e.note)}</p>` : ''}` : '<button class="btn" data-br="show">Show Lithuanian</button>'}
+      <div class="ls-ctl"><button class="btn" data-br="prev" aria-label="Previous phrase" ${br.i ? '' : 'disabled'}>⏮ Back</button><button class="btn primary" data-br="play">▶ Play</button><button class="btn" data-br="next" aria-label="Next phrase">Next ⏭</button></div>
+      <p class="muted" style="margin:0;font-size:.84rem">Your place is saved automatically. Keys: ← → to move, Space to play.</p></div>`;
+  const j = $('#brJump'); j.onchange = () => brGo((Math.floor(+j.value) || 1) - 1);
+}
+$('#practiceRoot').addEventListener('click', ev => { const b = ev.target.closest('[data-br]'); if (!b) return; const a = b.dataset.br; if (a === 'stop') brEnd(); else if (a === 'next') brGo(br.i + 1); else if (a === 'prev') brGo(br.i - 1); else if (a === 'play') brPlay(); else if (a === 'show') { br.shown = true; renderPractice(); } });
+
+/* ===================================================================
    Progress: study time, streaks, charts
 =================================================================== */
 const pg = { days: 30 };
@@ -3073,7 +3116,7 @@ const shortDate = d => d.toLocaleDateString(undefined, { day: 'numeric', month: 
 let lastTick = Date.now();
 setInterval(() => {                      // study time: counted while a practice session, a listening walk or a Reader text is open
   const now = Date.now(), dt = Math.min(15, (now - lastTick) / 1000); lastTick = now;
-  const on = ls.active || (document.visibilityState === 'visible' && (pr.active || (tab === 'reader' && rd.open)));
+  const on = ls.active || (br.active && document.visibilityState === 'visible') || (document.visibilityState === 'visible' && (pr.active || (tab === 'reader' && rd.open)));
   if (on && dt > 0) { const k = todayStr(); state.time[k] = (state.time[k] || 0) + dt; if (Math.round(state.time[k]) % 20 === 0) save(); }
 }, 5000);
 function longestStreak() { const ks = Object.keys(state.days).filter(k => state.days[k] > 0).sort(); let best = 0, run = 0, prev = null; for (const k of ks) { const d = new Date(k + 'T12:00:00'); if (prev && Math.round((d - prev) / 864e5) === 1) run++; else run = 1; best = Math.max(best, run); prev = d; } return best; }
@@ -3148,7 +3191,7 @@ $('#progressRoot').addEventListener('click', ev => {
 document.addEventListener('click', ev => { const g = ev.target.closest('[data-go="progress"]'); if (g) showTab('progress'); });
 
 function startSession() {
-  const c = pr.cfg; let ids = queueInfo(c).list.map(e => e.id); if (!ids.length) { toast('Nothing to practise with those settings.', 'warn'); return; }
+  br.active = false; const c = pr.cfg; let ids = queueInfo(c).list.map(e => e.id); if (!ids.length) { toast('Nothing to practise with those settings.', 'warn'); return; }
   if (c.count) ids = ids.slice(0, c.count);
   Object.assign(pr, { active: true, done: false, queue: ids, i: 0, mode: c.mode, tally: { again: 0, hard: 0, good: 0, easy: 0 } }); showCardAudio();
 }
@@ -3631,7 +3674,7 @@ $$('nav.tabs button, #tabbar button').forEach(b => b.onclick = () => showTab(b.d
     const s0 = st; st = null; if (!s0 || !e.changedTouches.length) return;
     const t = e.changedTouches[0], dx = t.clientX - s0.x, dy = t.clientY - s0.y;
     if (Math.abs(dx) < 90 || Math.abs(dy) > Math.abs(dx) * 0.5 || Date.now() - s0.at > 800) return;
-    if (pr.active || ui.selMode || modals.length || document.body.classList.contains('wb-open') || (getSelection && String(getSelection()).length)) return;
+    if (pr.active || br.active || ui.selMode || modals.length || document.body.classList.contains('wb-open') || (getSelection && String(getSelection()).length)) return;
     const i = ORDER.indexOf(tab); if (i < 0) return; const j = i + (dx < 0 ? 1 : -1); if (j < 0 || j >= ORDER.length) return;
     showTab(ORDER[j], ORDER[j] === 'lessons' && !!wb);
   }, { passive: true });
@@ -3673,6 +3716,10 @@ document.addEventListener('keydown', ev => {
   if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
   const t = ev.target, typing = t.matches && t.matches('input:not([type=checkbox]):not([type=range]),textarea,select,[contenteditable]');
   if (modals.length) { if (ev.key === 'Escape') { ev.preventDefault(); closeTopModal(); } return; }
+  if (tab === 'practice' && br.active) {
+    const k = ev.key; if (typing) return;
+    if (k === 'ArrowRight' || k === 'n') { ev.preventDefault(); brGo(br.i + 1); } else if (k === 'ArrowLeft' || k === 'p') { ev.preventDefault(); brGo(br.i - 1); } else if (k === ' ' || k === 'Enter') { ev.preventDefault(); brPlay(); } else if (k === 'Escape') { ev.preventDefault(); brEnd(); } return;
+  }
   if (tab === 'practice' && pr.active) {
     const k = ev.key; if (typing) { if (k === 'Escape') t.blur(); return; }
     if (k === ' ') { ev.preventDefault(); const e = byId(pr.queue[pr.i]); if (e) replay(e.id); }
